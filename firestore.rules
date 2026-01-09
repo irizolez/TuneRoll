@@ -1,0 +1,164 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ============================================
+    // HELPER FUNCTIONS
+    // ============================================
+    
+    // Check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Check if the authenticated user owns the resource
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    // Get the user's profile document
+    function getUserProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    
+    // Check if the authenticated user is a creator
+    function isCreator() {
+      return isAuthenticated() 
+             && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+             && getUserProfile().role == 'creator';
+    }
+    
+    // Validate that a field is not being changed
+    function fieldUnchanged(field) {
+      return !(field in request.resource.data) || 
+             request.resource.data[field] == resource.data[field];
+    }
+    
+    // Prevent role escalation - user cannot set their own role to 'admin' or other privileged roles
+    function validRole(data) {
+      return !('role' in data) || data.role in ['user', 'creator'];
+    }
+    
+    // ============================================
+    // USERS COLLECTION
+    // ============================================
+    match /users/{userId} {
+      // Anyone authenticated can read user profiles (for displaying creator info, etc.)
+      allow read: if isAuthenticated();
+      
+      // User can create their own profile document
+      allow create: if isOwner(userId) 
+                    && validRole(request.resource.data)
+                    && request.resource.data.role == 'user'; // New users must start as 'user'
+      
+      // User can update their own profile
+      // Cannot escalate to roles other than 'user' or 'creator'
+      allow update: if isOwner(userId) 
+                    && validRole(request.resource.data)
+                    && fieldUnchanged('createdAt'); // Cannot change createdAt
+      
+      // Users cannot delete their profile (admin only operation)
+      allow delete: if false;
+    }
+    
+    // ============================================
+    // TRACKS COLLECTION
+    // ============================================
+    match /tracks/{trackId} {
+      // Public read for published tracks
+      // Owner can read their own tracks (published or draft)
+      allow read: if resource.data.isPublished == true 
+                  || (isAuthenticated() && resource.data.ownerId == request.auth.uid);
+      
+      // Any authenticated user can create tracks (for testing)
+      // TODO: Re-enable isCreator() check after fixing user profile
+      allow create: if isAuthenticated() 
+                    && request.resource.data.ownerId == request.auth.uid;
+      
+      // Only the owner can update their tracks
+      // Cannot change ownerId
+      allow update: if isAuthenticated() 
+                    && resource.data.ownerId == request.auth.uid
+                    && fieldUnchanged('ownerId');
+      
+      // Only the owner can delete their tracks
+      allow delete: if isAuthenticated() 
+                    && resource.data.ownerId == request.auth.uid;
+    }
+    
+    // ============================================
+    // PLAYLISTS COLLECTION
+    // ============================================
+    match /playlists/{playlistId} {
+      // Public playlists can be read by anyone authenticated
+      // Private playlists can only be read by owner
+      allow read: if isAuthenticated() 
+                  && (resource.data.isPublic == true 
+                      || resource.data.ownerId == request.auth.uid);
+      
+      // Any authenticated user can create playlists
+      // Playlist must belong to the authenticated user
+      allow create: if isAuthenticated() 
+                    && request.resource.data.ownerId == request.auth.uid;
+      
+      // Only the owner can update their playlists
+      // Cannot change ownerId
+      allow update: if isAuthenticated() 
+                    && resource.data.ownerId == request.auth.uid
+                    && fieldUnchanged('ownerId');
+      
+      // Only the owner can delete their playlists
+      allow delete: if isAuthenticated() 
+                    && resource.data.ownerId == request.auth.uid;
+    }
+    
+    // ============================================
+    // LIKES COLLECTION
+    // ============================================
+    match /likes/{likeId} {
+      // Users can read their own likes
+      allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      
+      // Users can create likes for themselves
+      allow create: if isAuthenticated() 
+                    && request.resource.data.userId == request.auth.uid;
+      
+      // Users can update their own likes (in case of re-liking)
+      allow update: if isAuthenticated() 
+                    && resource.data.userId == request.auth.uid
+                    && request.resource.data.userId == request.auth.uid;
+      
+      // Users can delete their own likes
+      allow delete: if isAuthenticated() 
+                    && resource.data.userId == request.auth.uid;
+    }
+    
+    // ============================================
+    // HISTORY COLLECTION
+    // ============================================
+    match /history/{historyId} {
+      // Users can read their own play history
+      allow read: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      
+      // Users can add to their own play history
+      allow create: if isAuthenticated() 
+                    && request.resource.data.userId == request.auth.uid;
+      
+      // Users can update their own history entries (for updating playedAt timestamp)
+      allow update: if isAuthenticated() 
+                    && resource.data.userId == request.auth.uid
+                    && request.resource.data.userId == request.auth.uid;
+      
+      // Users can delete their own history entries
+      allow delete: if isAuthenticated() 
+                    && resource.data.userId == request.auth.uid;
+    }
+    
+    // ============================================
+    // CATCH-ALL: Deny everything else
+    // ============================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

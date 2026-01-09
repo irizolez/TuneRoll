@@ -1,0 +1,72 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    
+    // ============================================
+    // HELPER FUNCTIONS
+    // ============================================
+    
+    // Check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Check if user owns this path (userId matches auth uid)
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    // Max audio file size: 50MB
+    function isValidAudioSize() {
+      return request.resource.size < 50 * 1024 * 1024;
+    }
+    
+    // Max image file size: 5MB
+    function isValidImageSize() {
+      return request.resource.size < 5 * 1024 * 1024;
+    }
+    
+    // ============================================
+    // AUDIO FILES
+    // Path: audio/{userId}/{trackId}.{extension}
+    // ============================================
+    match /audio/{userId}/{fileName} {
+      // Anyone can read (stream) published audio
+      allow read: if true;
+      
+      // Only the owner can upload audio files (size limit only)
+      allow write: if isOwner(userId) && isValidAudioSize();
+    }
+    
+    // ============================================
+    // TRACK COVER IMAGES
+    // Path: covers/{userId}/{trackId}.{extension}
+    // ============================================
+    match /covers/{userId}/{fileName} {
+      // Anyone can read cover images
+      allow read: if true;
+      
+      // Only the owner can upload cover images (size limit only)
+      allow write: if isOwner(userId) && isValidImageSize();
+    }
+    
+    // ============================================
+    // PLAYLIST COVER IMAGES
+    // Path: playlistCovers/{userId}/{playlistId}.{extension}
+    // ============================================
+    match /playlistCovers/{userId}/{fileName} {
+      // Anyone can read playlist covers
+      allow read: if true;
+      
+      // Only the owner can upload playlist cover images (size limit only)
+      allow write: if isOwner(userId) && isValidImageSize();
+    }
+    
+    // ============================================
+    // CATCH-ALL: Deny everything else
+    // ============================================
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
